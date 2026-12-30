@@ -150,30 +150,66 @@ export function TextToSqlView({ companiesByCin, onSelectCompany }) {
   const [response, setResponse] = useState(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [schema, setSchema] = useState(null);
-  const [backendStatus, setBackendStatus] = useState('checking'); // checking | online | offline
+  const [engineMode, setEngineMode] = useState('checking'); // checking | backend | browser | error
+  const [browserEngine, setBrowserEngine] = useState(null);
   const [tablePage, setTablePage] = useState(1);
   const [sortCol, setSortCol] = useState(null);
   const [sortDir, setSortDir] = useState('asc');
 
-  // Check backend schema on mount
+  // Prefer local Express + node:sqlite backend when available on localhost;
+  // automatically fall back to in-browser SQLite (sql.js WASM) on static hosts like GitHub Pages.
   useEffect(() => {
     let active = true;
-    fetch('/api/schema')
+
+    const loadBrowserFallback = async () => {
+      try {
+        const { getBrowserSqlEngine } = await import('../utils/browserSqlEngine.js');
+        const engine = await getBrowserSqlEngine();
+        if (!active) return;
+        setBrowserEngine(engine);
+        setSchema(engine.metadata);
+        setEngineMode('browser');
+      } catch (err) {
+        if (!active) return;
+        setEngineMode('error');
+        setError(err?.message || 'Failed to initialize in-browser SQLite engine.');
+      }
+    };
+
+    const isLocalhost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    if (!isLocalhost) {
+      loadBrowserFallback();
+      return () => {
+        active = false;
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+
+    fetch('/api/schema', { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error('Schema request failed');
         return res.json();
       })
       .then((data) => {
+        clearTimeout(timer);
         if (!active) return;
         setSchema(data);
-        setBackendStatus('online');
+        setEngineMode('backend');
       })
       .catch(() => {
-        if (!active) return;
-        setBackendStatus('offline');
+        clearTimeout(timer);
+        loadBrowserFallback();
       });
+
     return () => {
       active = false;
+      clearTimeout(timer);
+      controller.abort();
     };
   }, []);
 
@@ -191,27 +227,64 @@ export function TextToSqlView({ companiesByCin, onSelectCompany }) {
     setSortCol(null);
 
     try {
-      const res = await fetch('/api/text-to-sql', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: cleaned }),
-      });
+      if (engineMode === 'backend') {
+        const res = await fetch('/api/text-to-sql', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: cleaned }),
+        });
 
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setResponse(data.sql ? data : null);
+          setError(data.error || 'Could not convert this request into a SQL query.');
+          return;
+        }
+
+        setResponse({ ...data, engine: 'backend' });
+        return;
+      }
+
+      // Use in-browser SQLite (WASM) directly on GitHub Pages or when backend isn't running
+      let activeBrowserEngine = browserEngine;
+      if (!activeBrowserEngine) {
+        const { getBrowserSqlEngine } = await import('../utils/browserSqlEngine.js');
+        activeBrowserEngine = await getBrowserSqlEngine();
+        setBrowserEngine(activeBrowserEngine);
+        setSchema(activeBrowserEngine.metadata);
+        setEngineMode('browser');
+      }
+
+      const data = activeBrowserEngine.runTextToSql(cleaned);
+      if (!data.ok) {
         setResponse(data.sql ? data : null);
         setError(data.error || 'Could not convert this request into a SQL query.');
-        setBackendStatus('online');
         return;
       }
 
       setResponse(data);
-      setBackendStatus('online');
     } catch {
-      setBackendStatus('offline');
-      setError(
-        'Cannot reach the local SQL backend server on port 3001. Start it with "npm.cmd run server" and try again.',
-      );
+      // If local backend went down mid-session, seamlessly fall back to browser SQLite
+      try {
+        const { getBrowserSqlEngine } = await import('../utils/browserSqlEngine.js');
+        const engine = await getBrowserSqlEngine();
+        setBrowserEngine(engine);
+        setSchema(engine.metadata);
+        setEngineMode('browser');
+        const data = engine.runTextToSql(cleaned);
+        if (!data.ok) {
+          setResponse(data.sql ? data : null);
+          setError(data.error || 'Could not convert this request into a SQL query.');
+        } else {
+          setResponse(data);
+        }
+      } catch (fallbackErr) {
+        setEngineMode('error');
+        setError(
+          fallbackErr?.message ||
+            'Unable to run SQL query. Start the local server with "npm.cmd run server" or refresh the page.',
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -275,30 +348,36 @@ export function TextToSqlView({ companiesByCin, onSelectCompany }) {
           <div className="mx-auto max-w-3xl text-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-white/90 px-3.5 py-1 text-xs font-semibold text-brand-700 shadow-xs">
               <TerminalSquare className="h-3.5 w-3.5 text-brand-500" />
-              <span>Text to SQL · Backend SQLite</span>
+              <span>
+                {engineMode === 'backend'
+                  ? 'Text to SQL · Node SQLite API'
+                  : 'Text to SQL · In-Browser SQLite'}
+              </span>
               <span
                 className={`ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  backendStatus === 'online'
+                  engineMode === 'backend' || engineMode === 'browser'
                     ? 'bg-emerald-50 text-emerald-700'
-                    : backendStatus === 'offline'
+                    : engineMode === 'error'
                       ? 'bg-rose-50 text-rose-700'
                       : 'bg-zinc-100 text-zinc-600'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    backendStatus === 'online'
+                    engineMode === 'backend' || engineMode === 'browser'
                       ? 'bg-emerald-500'
-                      : backendStatus === 'offline'
+                      : engineMode === 'error'
                         ? 'bg-rose-500'
                         : 'bg-zinc-400 animate-pulse'
                   }`}
                 />
-                {backendStatus === 'online'
-                  ? `Online (${schema?.rowCount ?? 600})`
-                  : backendStatus === 'offline'
-                    ? 'Offline'
-                    : 'Connecting'}
+                {engineMode === 'backend'
+                  ? `API Online (${schema?.rowCount ?? 600})`
+                  : engineMode === 'browser'
+                    ? `WASM Ready (${schema?.rowCount ?? 600})`
+                    : engineMode === 'error'
+                      ? 'Error'
+                      : 'Loading'}
               </span>
             </div>
 
@@ -309,7 +388,7 @@ export function TextToSqlView({ companiesByCin, onSelectCompany }) {
             <p className="mx-auto mt-3.5 max-w-xl text-sm text-zinc-600 sm:text-base leading-relaxed">
               Ask numeric, status, date, or grouping questions. Your prompt is converted to a
               read-only <span className="font-mono text-xs font-semibold text-zinc-800">SELECT</span>{' '}
-              query on the SQLite backend and displayed right below.
+              query executed on SQLite and displayed right below.
             </p>
 
             {/* Prompt Input Card */}
