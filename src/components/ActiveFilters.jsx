@@ -24,6 +24,7 @@ export function ActiveFilters({
   onOpenMobileFilters,
   typoCorrections,
   onApplyCorrection,
+  inlineQueryFacets,
 }) {
   const activeFilterCount =
     filters.states.length +
@@ -93,6 +94,29 @@ export function ActiveFilters({
           </select>
         </div>
       </div>
+
+      {/* Inline State/Status detected directly inside search text */}
+      {inlineQueryFacets && (inlineQueryFacets.states.length > 0 || inlineQueryFacets.statuses.length > 0) && totalFiltered > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-700 shadow-xs">
+          <span className="font-medium text-zinc-500">Matched from query:</span>
+          {inlineQueryFacets.states.map((st) => (
+            <span
+              key={`iq-state-${st}`}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 font-semibold text-brand-700 ring-1 ring-inset ring-brand-200"
+            >
+              <span className="font-normal text-brand-500">State:</span> {st}
+            </span>
+          ))}
+          {inlineQueryFacets.statuses.map((s) => (
+            <span
+              key={`iq-status-${s}`}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 font-semibold text-brand-700 ring-1 ring-inset ring-brand-200"
+            >
+              <span className="font-normal text-brand-500">Status:</span> {s}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Spelling match info banner */}
       {typoCorrections.length > 0 && totalFiltered > 0 && (

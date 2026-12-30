@@ -159,6 +159,23 @@ function findFuzzyPhraseMatch(lowerText, targetPhrase) {
   return null;
 }
 
+// Shared terminator lookahead so name / old_name value extraction stops cleanly before the next filter or clause
+const NAME_CLAUSE_TERMINATOR =
+  '(?:\\s+(?:and|or|in|from|with|without|where|having|whose|that|which|status|state|cin|company\\s+number|paid\\s+up|capital|inr|incorporated|registered|founded|started|formed|created|before|after|since|between|prior|earlier|renamed|old\\s+name|former\\s+name|previous\\s+name|formerly|active|inactive|amalgamated|strike\\s+off+|struck\\s+off|under\\s+liquidation|liquidation|order|sort|sorted|group|limit|top|first|last|only)\\b|[,;]|$)';
+
+/**
+ * Extracts a quoted or unquoted company/old name value immediately following a matched prefix regex.
+ * Stops cleanly at the closing quote or at NAME_CLAUSE_TERMINATOR.
+ */
+function matchClauseValue(text, prefixPattern) {
+  const quoted = text.match(new RegExp(`${prefixPattern}\\s*['"]([^'"]{2,40})['"]`, 'i'));
+  if (quoted) return quoted[1].trim();
+  const unquoted = text.match(
+    new RegExp(`${prefixPattern}\\s*([a-z0-9][a-z0-9\\s]{0,30}?)(?=${NAME_CLAUSE_TERMINATOR})`, 'i'),
+  );
+  return unquoted ? unquoted[1].trim() : null;
+}
+
 /**
  * Converts a natural-language question into a safe parameterized SQLite query.
  */
@@ -504,17 +521,26 @@ export function convertTextToSql(rawPrompt, metadata) {
   // ---------------------------------------------------------------------------
   // 5. FORMER / OLD NAME FILTERS
   // ---------------------------------------------------------------------------
-  const oldNameContains = normalized.match(
-    /\b(?:old\s+name|former\s+name|previous\s+name|formerly)\s+(?:contains?|like|includes?|has|with|=|is|named)?\s*['"]?([a-z0-9][a-z0-9\s]{1,30}?)['"]?(?=\s+(?:and|or|in|with|where|status|order|limit|sort)\b|$)/i,
+  const oldNameStartsVal = matchClauseValue(
+    normalized,
+    '\\b(?:old\\s+name|former\\s+name|previous\\s+name|formerly)\\s+starts?\\s+with',
   );
-  if (
-    oldNameContains &&
-    !/^(not\s+null|is\s+not\s+null|null|empty|none|exists?|present)$/i.test(oldNameContains[1].trim())
-  ) {
-    const val = oldNameContains[1].trim();
+  const oldNameVal = matchClauseValue(
+    normalized,
+    '\\b(?:old\\s+name|former\\s+name|previous\\s+name|formerly)\\s+(?:containing|contains?|including|includes?|like|has|with|=|is|named)?',
+  );
+  if (oldNameStartsVal) {
     whereClauses.push('LOWER(old_name) LIKE ?');
-    params.push(`%${val}%`);
-    explanation.push(`Filtered former name (old_name) containing "${val}".`);
+    params.push(`${oldNameStartsVal}%`);
+    explanation.push(`Filtered former name (old_name) starting with "${oldNameStartsVal}".`);
+    matchedSomething = true;
+  } else if (
+    oldNameVal &&
+    !/^(not\s+null|is\s+not\s+null|null|empty|none|exists?|present|known)$/i.test(oldNameVal)
+  ) {
+    whereClauses.push('LOWER(old_name) LIKE ?');
+    params.push(`%${oldNameVal}%`);
+    explanation.push(`Filtered former name (old_name) containing "${oldNameVal}".`);
     matchedSomething = true;
   } else if (/\b(no\s+old\s+name|not\s+renamed|never\s+renamed|without\s+(?:a\s+)?(?:old|former|previous)\s+name|old\s+name\s+is\s+null)\b/.test(normalized)) {
     whereClauses.push("(old_name IS NULL OR old_name = '')");
@@ -561,22 +587,24 @@ export function convertTextToSql(rawPrompt, metadata) {
   // ---------------------------------------------------------------------------
   // 7. EXPLICIT COMPANY NAME FILTER
   // ---------------------------------------------------------------------------
-  const nameStartsMatch = normalized.match(/\b(?:name|company\s+name)\s+starts?\s+with\s+['"]?([a-z0-9][a-z0-9\s]{1,30}?)['"]?(?=\s+(?:and|or|in|with|where|status|order|limit)\b|$)/i);
-  if (nameStartsMatch) {
-    const val = nameStartsMatch[1].trim();
+  const nameStartsVal = matchClauseValue(
+    normalized,
+    '\\b(?<!old\\s)(?<!former\\s)(?<!previous\\s)(?:name|company\\s+name)\\s+starts?\\s+with',
+  );
+  if (nameStartsVal) {
     whereClauses.push('LOWER(name) LIKE ?');
-    params.push(`${val}%`);
-    explanation.push(`Filtered name starting with "${val}".`);
+    params.push(`${nameStartsVal}%`);
+    explanation.push(`Filtered name starting with "${nameStartsVal}".`);
     matchedSomething = true;
   } else {
-    const nameContainsMatch = normalized.match(
-      /\b(?<!old\s)(?<!former\s)(?<!previous\s)(?:named|name\s+(?:contains?|includes?|like|has)|companies?\s+with\s+name\s+(?:containing|like))\s+['"]?([a-z0-9][a-z0-9\s]{1,30}?)['"]?(?=\s+(?:and|or|in|with|where|status|order|limit|having)\b|$)/i,
+    const nameContainsVal = matchClauseValue(
+      normalized,
+      '\\b(?<!old\\s)(?<!former\\s)(?<!previous\\s)(?:named|name\\s+(?:containing|contains?|including|includes?|like|has)|companies?\\s+with\\s+name\\s+(?:containing|like))',
     );
-    if (nameContainsMatch) {
-      const val = nameContainsMatch[1].trim();
+    if (nameContainsVal) {
       whereClauses.push('LOWER(name) LIKE ?');
-      params.push(`%${val}%`);
-      explanation.push(`Filtered name containing "${val}".`);
+      params.push(`%${nameContainsVal}%`);
+      explanation.push(`Filtered name containing "${nameContainsVal}".`);
       matchedSomething = true;
     }
   }

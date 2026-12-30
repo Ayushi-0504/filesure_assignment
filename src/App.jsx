@@ -185,6 +185,11 @@ export default function App() {
     [query, sortedMatches],
   );
 
+  const inlineQueryFacets = useMemo(
+    () => (sortedMatches.length > 0 ? sortedMatches[0].inlineFacets || null : null),
+    [sortedMatches],
+  );
+
   const relaxation = useMemo(
     () => getFilterRelaxationInfo(unfilteredMatches, filters),
     [unfilteredMatches, filters],
@@ -341,6 +346,7 @@ export default function App() {
               onOpenMobileFilters={() => setMobileFiltersOpen(true)}
               typoCorrections={typoCorrections}
               onApplyCorrection={handleApplyCorrection}
+              inlineQueryFacets={inlineQueryFacets}
             />
 
             {sortedMatches.length === 0 ? (

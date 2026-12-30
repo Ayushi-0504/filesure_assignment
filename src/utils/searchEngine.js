@@ -232,7 +232,118 @@ export function buildSearchIndex(companies) {
     .map(([token, count]) => ({ token, count, phonetic: phoneticKey(token) }))
     .sort((a, b) => b.count - a.count);
 
-  return { indexed, vocab };
+  const vocabSet = new Set(vocabMap.keys());
+
+  // Build state & status lookup tables strictly from the dataset for multi-field queries
+  const stateMap = new Map();
+  const stateCodeMap = new Map();
+  const statusMap = new Map();
+
+  for (const company of companies) {
+    if (company.state) {
+      stateMap.set(company.state.toLowerCase().replace(/\s+/g, ' ').trim(), company.state);
+    }
+    if (company.cin?.stateCode && company.state) {
+      stateCodeMap.set(company.cin.stateCode.toLowerCase(), company.state);
+    }
+    if (company.status) {
+      statusMap.set(company.status.toLowerCase().replace(/\s+/g, ' ').trim(), company.status);
+    }
+  }
+
+  return { indexed, vocab, vocabSet, stateMap, stateCodeMap, statusMap };
+}
+
+/**
+ * Merges adjacent query tokens when their joined form matches a known compound word in the dataset
+ * (e.g. ["bluepeak", "health", "care"] -> ["bluepeak", "healthcare"],
+ *       ["blue", "peak", "chemicals"] -> ["bluepeak", "chemicals"]).
+ */
+function mergeSplitCompoundTokens(tokens, vocabSet) {
+  if (!vocabSet || tokens.length < 2) return tokens;
+
+  const merged = [];
+  let i = 0;
+  while (i < tokens.length) {
+    if (i < tokens.length - 1) {
+      const pair = tokens[i] + tokens[i + 1];
+      if (pair.length >= 5 && vocabSet.has(pair)) {
+        merged.push(pair);
+        i += 2;
+        continue;
+      }
+    }
+    merged.push(tokens[i]);
+    i += 1;
+  }
+  return merged;
+}
+
+/**
+ * Extracts inline State and Status terms from a Company Search query so multi-field queries
+ * like "Manthan Logistics Telangana" or "Kaveriya Active" or "Devgiri MH Strike Off" work directly.
+ */
+function extractInlineFacets(rawQuery, index) {
+  const { stateMap, stateCodeMap, statusMap } = index;
+  if (!stateMap || !statusMap) {
+    return { states: [], statuses: [], remainingQuery: rawQuery };
+  }
+
+  // Keep raw words lowercased without expanding abbreviations (so "MH" stays "mh", not expanded)
+  let work = String(rawQuery || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!work) return { states: [], statuses: [], remainingQuery: '' };
+
+  const states = [];
+  const statuses = [];
+
+  // Match longer phrases first (e.g. "under liquidation", "strike off", "uttar pradesh", "tamil nadu")
+  const statusEntries = [...statusMap.entries()].sort((a, b) => b[0].length - a[0].length);
+  for (const [normStatus, canonical] of statusEntries) {
+    const pattern = new RegExp(`(?:^|\\s)${normStatus.replace(/\s+/g, '\\s+')}(?=\\s|$)`, 'i');
+    if (pattern.test(work)) {
+      statuses.push(canonical);
+      work = work.replace(pattern, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  const stateEntries = [...stateMap.entries()].sort((a, b) => b[0].length - a[0].length);
+  for (const [normState, canonical] of stateEntries) {
+    const pattern = new RegExp(`(?:^|\\s)${normState.replace(/\s+/g, '\\s+')}(?=\\s|$)`, 'i');
+    if (pattern.test(work)) {
+      states.push(canonical);
+      work = work.replace(pattern, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  // Match 2-letter CIN state codes (e.g. "tg", "mh", "ka") ONLY when at least one other token remains
+  const remainingWords = work ? work.split(' ') : [];
+  if (remainingWords.length >= 2) {
+    const kept = [];
+    for (const w of remainingWords) {
+      if (w.length === 2 && stateCodeMap.has(w) && kept.length + (remainingWords.length - 1) >= 1) {
+        const canonical = stateCodeMap.get(w);
+        if (!states.includes(canonical)) states.push(canonical);
+      } else {
+        kept.push(w);
+      }
+    }
+    // Safety: never strip ALL words via 2-letter code heuristic alone
+    if (kept.length > 0) {
+      work = kept.join(' ');
+    }
+  }
+
+  // Don't extract if query contains only a common name prefix collision (none of our 25 brands are states/statuses)
+  return {
+    states: [...new Set(states)],
+    statuses: [...new Set(statuses)],
+    remainingQuery: work,
+  };
 }
 
 /**
@@ -449,12 +560,11 @@ function scoreNameField(
     }
   }
 
-  // Require ALL meaningful query tokens to match when <= 2 tokens; allow at most 1 miss for 3+ tokens (unless relaxed)
+  // Strict mode requires ALL meaningful query tokens to match so noise words aren't silently ignored.
+  // Relaxed mode (used only for "Did you mean?" suggestions) allows partial token overlap.
   const requiredMatches = relaxed
     ? Math.max(1, Math.ceil(activeQueryTokens.length * 0.5))
-    : activeQueryTokens.length <= 2
-      ? activeQueryTokens.length
-      : activeQueryTokens.length - 1;
+    : activeQueryTokens.length;
 
   if (matchedCount < requiredMatches) {
     // Also check compact phrase match without spaces (e.g. "blue peak" <-> "bluepeak", "lotus field" <-> "lotusfield")
@@ -639,18 +749,67 @@ export function searchCompanies(index, rawQuery, { relaxed = false } = {}) {
     }));
   }
 
-  const qCin = normalizeCIN(trimmed);
-  const qNorm = normalizeText(trimmed);
-  const qAllTokens = qNorm ? qNorm.split(' ') : [];
+  const isCinQuery = looksLikeCIN(trimmed);
+
+  // Extract inline State/Status terms (e.g. "Manthan Logistics Telangana", "Kaveriya Active")
+  const inlineFacets =
+    !isCinQuery && !relaxed
+      ? extractInlineFacets(trimmed, index)
+      : { states: [], statuses: [], remainingQuery: trimmed };
+
+  const hasInlineFacets = inlineFacets.states.length > 0 || inlineFacets.statuses.length > 0;
+  const effectiveQuery = hasInlineFacets ? inlineFacets.remainingQuery : trimmed;
+
+  const qCin = normalizeCIN(effectiveQuery || trimmed);
+  const qNorm = normalizeText(effectiveQuery);
+  const rawAllTokens = qNorm ? qNorm.split(' ') : [];
+  const rawCoreTokens = rawAllTokens.filter((t) => !STOP_LEGAL_TOKENS.has(t));
+
+  // Merge split compound words before scoring (e.g. "bluepeak health care" -> "bluepeak healthcare")
+  const mergedCoreTokens = mergeSplitCompoundTokens(rawCoreTokens, index.vocabSet);
+  const qAllTokens = mergeSplitCompoundTokens(rawAllTokens, index.vocabSet);
   const qAllPhonetics = qAllTokens.map(phoneticKey);
-  const qCoreTokens = qAllTokens.filter((t) => !STOP_LEGAL_TOKENS.has(t));
+  const qCoreTokens = mergedCoreTokens;
   const qCorePhonetics = qCoreTokens.map(phoneticKey);
   const qCore = qCoreTokens.join(' ');
-  const isCinQuery = looksLikeCIN(trimmed);
+  const qNormEffective = qAllTokens.join(' ');
 
   const results = [];
 
   for (const entry of index.indexed) {
+    // Apply inline State/Status filters if extracted from the search text
+    if (
+      inlineFacets.states.length > 0 &&
+      !inlineFacets.states.includes(entry.company.state)
+    ) {
+      continue;
+    }
+    if (
+      inlineFacets.statuses.length > 0 &&
+      !inlineFacets.statuses.includes(entry.company.status)
+    ) {
+      continue;
+    }
+
+    // Pure State/Status query with no remaining name text (e.g. "Telangana Active")
+    if (hasInlineFacets && !effectiveQuery) {
+      const parts = [];
+      if (inlineFacets.states.length) parts.push(inlineFacets.states.join('/'));
+      if (inlineFacets.statuses.length) parts.push(inlineFacets.statuses.join('/'));
+      results.push({
+        company: entry.company,
+        score: entry.company.status === 'Active' ? 510 : 500,
+        matchType: 'inline_filter',
+        matchedField: 'meta',
+        matchedTokens: [],
+        typoCorrections: [],
+        isTypo: false,
+        label: `Matched ${parts.join(' · ')}`,
+        inlineFacets,
+      });
+      continue;
+    }
+
     const candidates = [];
 
     const cinHit = scoreCINField(qCin, entry);
@@ -658,7 +817,7 @@ export function searchCompanies(index, rawQuery, { relaxed = false } = {}) {
 
     if (!isCinQuery || !cinHit) {
       const nameHit = scoreNameField(
-        qNorm,
+        qNormEffective,
         qCore,
         qCoreTokens,
         qCorePhonetics,
@@ -675,7 +834,7 @@ export function searchCompanies(index, rawQuery, { relaxed = false } = {}) {
 
       if (entry.oldNameNorm) {
         const oldHit = scoreNameField(
-          qNorm,
+          qNormEffective,
           qCore,
           qCoreTokens,
           qCorePhonetics,
@@ -710,6 +869,7 @@ export function searchCompanies(index, rawQuery, { relaxed = false } = {}) {
       typoCorrections: best.typoCorrections,
       isTypo: best.isTypo,
       label: best.label,
+      inlineFacets: hasInlineFacets ? inlineFacets : null,
       alsoMatchedOldName:
         best.matchedField === 'name' &&
         candidates.some((c) => c.matchedField === 'old_name'),
