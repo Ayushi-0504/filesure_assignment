@@ -1,0 +1,30 @@
+{
+  "name": "filesure-company-search",
+  "version": "1.0.0",
+  "description": "Indian company search interface over structured MCA-style CSV data with typo tolerance, former-name search, and disambiguation.",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "server": "node server/index.js",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "bugs": {
+    "url": "https://github.com/Ayushi-0504/filesure_assignment/issues"
+  },
+  "homepage": "https://github.com/Ayushi-0504/filesure_assignment#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "lucide-react": "^1.97.0",
+    "papaparse": "^5.7.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6"
+  }
+}
