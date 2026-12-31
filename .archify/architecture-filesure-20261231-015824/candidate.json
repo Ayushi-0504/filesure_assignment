@@ -1,0 +1,218 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "FileSure Company Search & Text-to-SQL Architecture",
+    "output": ".archify/architecture-filesure-20261231-015824/filesure-architecture.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Ayushi-0504/filesure_assignment.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "17994702c8977625174af7a649f3067cb11a1481"
+    },
+    "views": [
+      {
+        "id": "fuzzy-search",
+        "label": "Company Search",
+        "focus": ["user", "app", "search", "parser", "csv"],
+        "note": "100% client-side fuzzy, partial, old-name, CIN, and inline state/status search."
+      },
+      {
+        "id": "sql-local",
+        "label": "Text to SQL (Local)",
+        "focus": ["user", "app", "sqlview", "api", "nltosql", "sqlite", "csv"],
+        "note": "Vite proxies /api/* to Express + node:sqlite executing read-only parameterized SELECTs."
+      },
+      {
+        "id": "sql-pages",
+        "label": "GitHub Pages (WASM)",
+        "focus": ["pages", "app", "sqlview", "wasm", "nltosql"],
+        "note": "On static hosting, Text-to-SQL lazily loads sql.js WASM and reuses the shared NL-to-SQL module."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "User",
+      "sublabel": "Desktop / Mobile",
+      "pos": [40, 210],
+      "size": [120, 62]
+    },
+    {
+      "id": "app",
+      "type": "frontend",
+      "label": "React UI Shell",
+      "sublabel": "App.jsx · Tabs & Drawer",
+      "pos": [230, 210],
+      "size": [155, 62],
+      "sources": [
+        { "path": "src/App.jsx", "line": 1, "end_line": 502, "label": "App orchestration" },
+        { "path": "src/components/CompanyDrawer.jsx", "line": 1, "end_line": 329, "label": "Detail drawer" }
+      ]
+    },
+    {
+      "id": "search",
+      "type": "frontend",
+      "label": "Fuzzy Search Engine",
+      "sublabel": "Damerau · Phonetic · CIN",
+      "pos": [475, 60],
+      "size": [165, 62],
+      "sources": [
+        { "path": "src/utils/searchEngine.js", "line": 1, "end_line": 280, "label": "Index & phonetic" },
+        { "path": "src/utils/searchEngine.js", "line": 680, "end_line": 900, "label": "Inline facets & search" }
+      ]
+    },
+    {
+      "id": "sqlview",
+      "type": "frontend",
+      "label": "Text-to-SQL View",
+      "sublabel": "SQL Viewer · Results Table",
+      "pos": [475, 210],
+      "size": [165, 62],
+      "sources": [
+        { "path": "src/components/TextToSqlView.jsx", "line": 150, "end_line": 310, "label": "Engine fallback logic" }
+      ]
+    },
+    {
+      "id": "wasm",
+      "type": "database",
+      "label": "Browser SQLite",
+      "sublabel": "sql.js WASM (lazy)",
+      "pos": [475, 360],
+      "size": [165, 62],
+      "tag": "Static fallback",
+      "sources": [
+        { "path": "src/utils/browserSqlEngine.js", "line": 1, "end_line": 191, "label": "WASM SQLite engine" }
+      ]
+    },
+    {
+      "id": "parser",
+      "type": "frontend",
+      "label": "CSV Parser & CIN",
+      "sublabel": "PapaParse · Formatters",
+      "pos": [735, 60],
+      "size": [155, 62],
+      "tag": "Bundled ?raw",
+      "sources": [
+        { "path": "src/utils/csvParser.js", "line": 1, "end_line": 195, "label": "Parse & CIN decode" }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Express SQL API",
+      "sublabel": "Node :3001 · /api/*",
+      "pos": [735, 210],
+      "size": [155, 62],
+      "sources": [
+        { "path": "server/index.js", "line": 1, "end_line": 82, "label": "REST endpoints" },
+        { "path": "vite.config.js", "line": 1, "end_line": 16, "label": "Dev proxy /api" }
+      ]
+    },
+    {
+      "id": "nltosql",
+      "type": "security",
+      "label": "NL-to-SQL Parser",
+      "sublabel": "Param SELECT · Shared",
+      "pos": [735, 360],
+      "size": [155, 62],
+      "tag": "Read-only guard",
+      "sources": [
+        { "path": "server/nlToSql.js", "line": 1, "end_line": 220, "label": "Fuzzy & rule parser" },
+        { "path": "server/nlToSql.js", "line": 500, "end_line": 650, "label": "Clause extraction" }
+      ]
+    },
+    {
+      "id": "csv",
+      "type": "database",
+      "label": "companies.csv",
+      "sublabel": "600 rows · 7 columns",
+      "pos": [985, 60],
+      "size": [155, 62],
+      "sources": [
+        { "path": "dataset/companies.csv", "line": 1, "end_line": 10, "label": "Dataset header & rows" }
+      ]
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "Node SQLite DB",
+      "sublabel": "node:sqlite in-memory",
+      "pos": [985, 210],
+      "size": [155, 62],
+      "sources": [
+        { "path": "server/db.js", "line": 1, "end_line": 198, "label": "DB loader & validator" }
+      ]
+    },
+    {
+      "id": "pages",
+      "type": "cloud",
+      "label": "GitHub Pages",
+      "sublabel": "Actions CI/CD (dev)",
+      "pos": [230, 490],
+      "size": [155, 62],
+      "sources": [
+        { "path": ".github/workflows/deploy.yml", "line": 1, "end_line": 52, "label": "Pages workflow" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Browser Client (React 19 SPA)",
+      "wraps": ["app", "search", "sqlview", "wasm"]
+    },
+    {
+      "kind": "region",
+      "label": "Local Node Runtime (:3001)",
+      "wraps": ["api", "sqlite"]
+    }
+  ],
+  "connections": [
+    { "id": "user-app", "from": "user", "to": "app", "label": "UI", "variant": "emphasis" },
+    { "id": "pages-app", "from": "pages", "to": "app", "label": "static dist/", "variant": "dashed" },
+    { "id": "app-search", "from": "app", "to": "search", "label": "query + facets" },
+    { "id": "app-sqlview", "from": "app", "to": "sqlview", "label": "SQL tab" },
+    { "id": "csv-parser", "from": "csv", "to": "parser", "label": "?raw" },
+    { "id": "parser-search", "from": "parser", "to": "search", "label": "indexed rows" },
+    { "id": "sqlview-api", "from": "sqlview", "to": "api", "label": "POST /api/*", "variant": "emphasis" },
+    { "id": "sqlview-wasm", "from": "sqlview", "to": "wasm", "label": "fallback", "variant": "dashed" },
+    { "id": "api-nltosql", "from": "api", "to": "nltosql", "label": "NL → SQL", "variant": "security" },
+    { "id": "wasm-nltosql", "from": "wasm", "to": "nltosql", "label": "shared parser", "variant": "security" },
+    { "id": "api-sqlite", "from": "api", "to": "sqlite", "label": "SELECT ?" },
+    { "id": "csv-sqlite", "from": "csv", "to": "sqlite", "label": "seed DB" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Dual-Mode Execution",
+      "items": [
+        "Company Search runs 100% client-side in ~1–8 ms across 600 records",
+        "Text-to-SQL tries local Express + node:sqlite first via Vite /api proxy",
+        "Automatically falls back to lazy-loaded sql.js WASM on GitHub Pages"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Search & NL-to-SQL Logic",
+      "items": [
+        "Fuzzy search combines Damerau-Levenshtein, phonetic skeleton, 3-char substring, compound merge & inline state/status",
+        "NL-to-SQL module (server/nlToSql.js) is shared by both Node and browser WASM",
+        "Strict read-only validator blocks mutations, comments, PRAGMA, and multi-statements"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Design & Deployment",
+      "items": [
+        "FileSure brand tokens in src/index.css & DESIGN.md (#9B4DB3, Plus Jakarta Sans)",
+        "GitHub Actions builds dist/ with sql-wasm.wasm on every push to dev",
+        "chat_history.md and chat_history.pdf remain gitignored and local-only"
+      ]
+    }
+  ]
+}
