@@ -5,7 +5,3 @@ dist-ssr
 .DS_Store
 .vscode/*
 !.vscode/extensions.json
-
-# Local chat history exports (keep local only)
-chat_history.md
-chat_history.pdf
